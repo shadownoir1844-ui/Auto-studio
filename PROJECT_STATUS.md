@@ -1,15 +1,16 @@
 # AutoToon Studio — Project Status
 
-**Phase:** Milestone 1 — Colab notebook and first render
+**Phase:** Milestone 2A — permanent protagonist and character preview system
 **Date:** 2026-12-21
 
 | Milestone | Status |
 | --- | --- |
 | 0 — Environment and repository test | Done, merged in PR #1 |
-| 1 — Colab notebook, robot scene, first 640×360 render | Implemented and validated locally; the Colab run itself is still unverified |
+| 1 — Colab notebook, robot scene, first 640×360 render | **Verified in Colab** on a T4 GPU runtime: Blender installed, scene rendered at 640×360 |
+| 2A — Kael Varyn character system and preview notebook | Implemented and validated with stubs; **the MPFB path and the visual quality are not yet verified in Colab** |
 
-No animation, no video export and no Google Drive integration yet. Everything in
-this milestone is free software and needs no API keys.
+No animation, no video export and no Google Drive integration yet. Everything here is
+free software: no API keys, no accounts, no paid services.
 
 ## Repository
 
@@ -46,7 +47,7 @@ this milestone is free software and needs no API keys.
 The notebook verifies the archive against that checksum and aborts on any mismatch.
 Blender is unpacked into `/content/AutoStudio`, never installed system-wide.
 
-## What was validated in this sandbox
+## Milestone 1 — what was validated in this sandbox
 
 The sandbox has no Blender, so nothing here proves the render looks good. It does
 prove the notebook and the scene code are structurally sound and that their logic
@@ -72,18 +73,109 @@ math by hand. It also caught two real defects during development: an unguarded
 `Principled BSDF` node lookup that would have raised an opaque `AttributeError`, and
 parenting that read `matrix_world` before the depsgraph had updated. Both are fixed.
 
-## What still needs testing in Colab
+## Milestone 1 — Colab results
 
-| Item | Why it cannot be tested here |
+Milestone 1 has now run in Google Colab on a T4 GPU runtime and passed: Blender installed
+from the pinned archive, the scene built, and the 640×360 render completed. The items that
+were unverified in the sandbox — the apt install, the real download and checksum, the `ldd`
+check, the actual Cycles render and GPU detection on a T4 — are therefore confirmed.
+
+Still open for Milestone 1: the render was reported as washed out, which is addressed by
+the colour management, contrast and three-point lighting work in Milestone 2A.
+
+## Milestone 2A — Kael Varyn
+
+### Deliverables
+
+| Path | Purpose |
 | --- | --- |
-| `apt-get` install of the system libraries | Needs Colab's root-capable VM and network |
-| Blender download and checksum over the real URL | Deliberately skipped: 377 MB of heavy software |
-| `ldd` shared-library check on the real binary | No real Blender to inspect |
-| Headless Cycles render of 640×360 | Needs real Blender; CPU time on 2 vCPU is unmeasured |
-| GPU detection on a T4 runtime | No GPU in this sandbox; only the decision logic was exercised |
-| Visual quality of the image | Requires a real render to judge composition and colour |
-| Opening `AutoToon_Milestone1.blend` in desktop Blender | Needs a desktop Blender |
-| `google.colab.files.download` behaviour | Colab-only API; the fallback path was tested |
+| `CharacterStudio.ipynb` | 52-cell Run-All notebook: hardware, setup, libraries, FFmpeg, Blender, MPFB + CC0 assets, device choice, build, preview, optional cinematic views, turnaround, download |
+| `character_studio/profile.py` | Loads and validates the three character definition files |
+| `character_studio/measure.py` | Anthropometric landmarks, pure Python, deterministic |
+| `character_studio/assets.py` | Pinned, licence-checked MPFB and CC0 asset handling with SHA-256 verification |
+| `character_studio/base_body.py` | MPFB provider and the procedural loft fallback, plus rigging |
+| `character_studio/face.py` | Brows, lids and lips |
+| `character_studio/eyes.py` | Sclera, iris, pupil, catchlight and lash line |
+| `character_studio/hair.py` | Hair cap, 14 layered clumps, 5 fringe strands, one silver streak |
+| `character_studio/clothing.py` | Undershirt, asymmetrical jacket, hood, collar, trousers, tactical boots |
+| `character_studio/armor.py` | Left pauldron with machined rim and strap |
+| `character_studio/mech_arm.py` | Segmented forearm, joints, cyan strips, inscriptions, articulated hand |
+| `character_studio/accessories.py` | ARC insignia, jacket inscriptions, belt, buckle, canister |
+| `character_studio/materials.py` | Materials built from `materials.json` |
+| `character_studio/studio.py` | Gradient backdrop, floor and four-light cinematic rig |
+| `character_studio/camera.py` | Full-body and portrait framing that cannot clip feet, hair or hardware |
+| `character_studio/render_profiles.py` | Draft/standard/high profiles and real GPU verification |
+| `build_character.py` | Blender entry point: build, save `.blend`, render, report |
+| `assets/characters/kael/*.json` | Permanent character, materials and identity definitions |
+| `tools/build_character_notebook.py` | Regenerates the notebook from the modules |
+| `tools/validate_character_notebook.py` | Structural and cross-file validation |
+
+### Asset strategy and licensing
+
+A human is not assembled from primitives. The pipeline prefers a real base mesh:
+
+| Asset | Source | Version | Licence | Pin |
+| --- | --- | --- | --- | --- |
+| MPFB (human generator) | extensions.blender.org | 2.0.18 | GPL-3.0-or-later (code) | `c075b3e9…28a2dad`, 45,956,992 bytes |
+| MakeHuman system assets | files.makehumancommunity.org | CC0 pack | **CC0-1.0** (assets) | `b542127a…028a0107`, 280,737,770 bytes |
+| Blender | download.blender.org | 4.5.18 LTS | GPL | `1109ac22…81ffad`, 377,791,068 bytes |
+
+CC0 means the generated character can be used commercially without attribution. Both
+archives were downloaded during this milestone and their SHA-256 values were computed
+locally and pinned, so a changed or tampered download is refused. No copyrighted
+character model is downloaded, and no paid service is involved.
+
+### What was validated in this sandbox
+
+| Check | Method | Result |
+| --- | --- | --- |
+| Notebook schema | `nbformat` 4.5 validation | Pass |
+| All code cells parse | `ast.parse` on 38 code cells | Pass |
+| Notebook matches repository | Byte comparison of 25 embedded files | Pass |
+| Every CLI flag used exists | Flag sets compared with `build_character.py` | Pass |
+| Notebook runs end to end | 35 of 38 cells executed through IPython; only apt and the two large downloads skipped | Pass |
+| Module compile step | All 25 written files compiled in the notebook | Pass |
+| Full character build | `build_character.py` against a stub `bpy` with real `mathutils` | Pass |
+| Layered parts | 103 objects: face 6, eyes 10, hair 21, clothing 17, armour 3, mechanical arm 38, accessories 8 | Pass |
+| Rigging | 20-bone armature, automatic weights | Pass |
+| Portrait framing | 1.76 m camera distance, 0.50 m frame, target at eye level | Pass |
+| Full-body framing | 7.59 m distance, 2.14 m frame for a 1.78 m figure (no clipping) | Pass |
+| Turnaround | All four views framed correctly in one run | Pass |
+| GPU really used | With a simulated device: `gpu_active: true`, backend OPTIX | Pass |
+| CPU fallback | Without a device: warns and renders on CPU | Pass |
+| MPFB fallback path | `--provider auto` falls back with a visible warning | Pass |
+| Asset pinning | Both archives downloaded and hashed locally | Pass |
+
+The stub harness caught four real defects during development: palette names leaking into
+material colours as strings, an explicit RGB triple crashing the palette lookup,
+`add_plane` being called with an unsupported rotation argument, and portrait framing that
+used the whole body width and pushed the camera 4.3 m away instead of 1.8 m.
+
+### What still needs a real Colab run
+
+| Item | Risk |
+| --- | --- |
+| **MPFB headless generation** | **Highest risk.** Written against the real service API and the `mpfb.add_standard_rig` operator, but never executed. If it fails, the notebook falls back and says so. |
+| CC0 pack installation through MPFB | Untested; the pack is downloaded and hashed, but the install call is unverified |
+| Visual quality of the face, hair and hardware | No image was rendered in this sandbox. Proportions and placement are computed, not judged. |
+| Material appearance | Skin subsurface, hair anisotropy and cyan emission are tuned blind |
+| Render times | Draft/standard/high sample counts are guesses for a T4 and for 2 vCPU |
+| Memory | Blender plus a subdivided character plus Cycles should fit in 12.7 GB, but this is unmeasured |
+
+The polygon count reported by the stub (842) only counts bmesh-generated geometry, because
+the stub's primitive operators do not tessellate. The real count in Blender will be much
+higher, and the subdivision modifier adds detail at render time.
+
+### Milestone 1 — known limitations
+
+- **No animation.** The rig and weights exist; nothing is keyframed.
+- **No facial rig.** Brows, lids and lips are geometry; shape keys are future work.
+- **Cycles only**, for the same reason as Milestone 1: headless EEVEE is unreliable.
+- **One character.** The asset structure supports more, but only Kael is defined.
+- **The fallback body is not production quality.** It exists so the notebook never dies
+  silently, and it is always labelled in the output.
+- **0.7 GB downloaded per Colab session** (Blender 377 MB, CC0 assets 281 MB, MPFB 46 MB).
+  A Drive or `/content` cache is a later optimisation.
 
 ## Sandbox environment (Milestone 0 record)
 
@@ -97,7 +189,7 @@ parenting that read `matrix_world` before the depsgraph had updated. Both are fi
 | GPU | None |
 | Blender / FFmpeg | Not installed (and deliberately not installed) |
 
-## Known limitations
+## Milestone 1 — known limitations
 
 - **No animation yet.** The character is one static pose; the root empty exists so
   Milestone 2 can keyframe it.
@@ -114,9 +206,11 @@ parenting that read `matrix_world` before the depsgraph had updated. Both are fi
 
 ## Next steps
 
-1. Run the notebook on a free Colab CPU runtime and a T4 GPU runtime, and record
-   timings and any Blender API errors in this file.
-2. Add keyframed animation to `AutoToon_Robot_Root` and render a short frame
-   sequence, then encode it with the FFmpeg that is already verified in Step 4.
-3. Add a CI job that runs `python3 tools/build_notebook.py` and the structural
-   checks so notebook drift is caught on every pull request.
+1. Run `CharacterStudio.ipynb` in Colab and record the result of every row in the
+   "What still needs a real Colab run" table above, starting with whether MPFB ran.
+2. Judge the character against the art direction and tune proportions, hair and
+   hardware from a real render, not from the numbers.
+3. Milestone 3: keyframe the rig, render a short shot and encode it with the FFmpeg
+   already verified in Step 4.
+4. Add a CI job that runs both notebook builders and both validators so notebook
+   drift is caught on every pull request.

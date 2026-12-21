@@ -1,0 +1,31 @@
+{
+  "character_id": "kael_varyn_001",
+  "canon": {
+    "name": "Kael Varyn",
+    "age": 17,
+    "role": "protagonist",
+    "series": "NULL//ARC",
+    "logline": "A teenager who survived a NULL event and now carries a mechanical arm that remembers the magic he lost."
+  },
+  "personality": {
+    "core": ["guarded", "observant", "stubbornly loyal"],
+    "flaw": "trusts machines more than people",
+    "speech": "short sentences, dry humour, deflects with facts"
+  },
+  "visual_motifs": {
+    "triangle": "recurring insignia: the ARC mark, three sides for three losses",
+    "silver_streak": "left temple, where the NULL event touched him",
+    "cyan": "reserved for technology that is still alive, never decoration"
+  },
+  "continuity_rules": [
+    "The mechanical forearm is always the left arm.",
+    "The insignia must appear on the jacket and the mechanical arm.",
+    "Hair streak stays on the left temple in every episode.",
+    "No glowing cyan on clothing, only on hardware."
+  ],
+  "future_hooks": {
+    "facial_rig": "shape keys reserved for brow, jaw and eye squint",
+    "wardrobe_variants": ["rain cloak", "ARC facility uniform"],
+    "animation": "not implemented in Milestone 2A"
+  }
+}
