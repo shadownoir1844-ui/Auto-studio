@@ -1,28 +1,69 @@
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/shadownoir1844-ui/Auto-studio/blob/main/AutoStudio.ipynb)
 
-# AutoToon Studio
+[![Open Character Studio in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/shadownoir1844-ui/Auto-studio/blob/main/CharacterStudio.ipynb)
 
-A free, cloud-based Blender animation production system that runs on Google Colab.
+# AutoToon Studio — NULL//ARC
 
-**Milestone 1 — first scene and first render.** The notebook checks the Colab
-hardware, installs a pinned and checksum-verified Blender LTS release, verifies
-FFmpeg, builds an original robot character and a colourful outdoor set, frames the
-camera automatically and renders a 640×360 test image. It then shows the image and
-saves the editable `.blend` project.
+A free, cloud-based Blender animation production system that runs on Google Colab, and
+the production home of **NULL//ARC**, an original mature science-fantasy series.
 
-Click the badge above to open `AutoStudio.ipynb` in Colab and choose
-`Runtime ▸ Run all`. No API keys, no paid services and no Google Drive access.
+## Notebooks
+
+| Notebook | Badge | What it does |
+| --- | --- | --- |
+| `AutoStudio.ipynb` | first badge | **Milestone 1.** Environment check, pinned Blender install, a robot scene and a first 640×360 render. |
+| `CharacterStudio.ipynb` | second badge | **Milestone 2A.** Builds the protagonist **Kael Varyn** (`kael_varyn_001`) and renders cinematic character previews. |
+
+Both notebooks are Run-All safe on a free Colab runtime, need no API keys and use no paid
+services. Milestone 1 is preserved exactly as it shipped: `AutoStudio.ipynb` and the
+`autostudio/` modules are unchanged by Milestone 2A.
+
+## The character
+
+Kael Varyn is a 17-year-old, 1.78 m, 7.5-head-tall original protagonist: layered black
+hair with one silver temple streak, a black asymmetrical hooded jacket, a mechanical left
+forearm with articulated fingers and restrained cyan detail, and the recurring triangular
+ARC insignia.
+
+The character is defined by three files that are the single source of truth:
+
+| File | Contents |
+| --- | --- |
+| `assets/characters/kael/character.json` | Identity, proportions, features, rig, view framing, outputs |
+| `assets/characters/kael/materials.json` | Palette, material specs and the three-point lighting rig |
+| `assets/characters/kael/identity.json` | Story identity, visual motifs and continuity rules |
+
+## Character strategy
+
+A person is not assembled from spheres. The pipeline prefers a real anatomical base mesh:
+
+1. **MPFB 2.0.18** (official Blender extension platform, GPL-3.0-or-later code) generates
+   the human body from **CC0** MakeHuman system assets, and adds a standard rig.
+2. Custom geometry is layered on top: face detail, eyes, hair, clothing, armour, the
+   mechanical forearm, inscriptions and insignia. Garments are shrinkwrapped and thickened
+   so they sit on the body.
+3. If MPFB cannot run, a **procedural lofted body** is used instead and the notebook says
+   so loudly. It is a continuous surface with a 20-bone rig, not a primitive humanoid, but
+   it is visibly lower fidelity and is not the intended production path.
+
+Every external asset is pinned by SHA-256 and licence-checked; see `PROJECT_STATUS.md`.
 
 ## Repository layout
 
 | Path | Purpose |
 | --- | --- |
-| `AutoStudio.ipynb` | The Colab notebook (generated, run this) |
-| `autostudio/` | Reusable Blender scene modules: character, world, camera, render |
-| `build_scene.py` | Blender entry point: build the scene, save `.blend`, render |
-| `tools/build_notebook.py` | Regenerates the notebook from the modules above |
+| `AutoStudio.ipynb` | Milestone 1 notebook (generated) |
+| `CharacterStudio.ipynb` | Milestone 2A notebook (generated) |
+| `autostudio/` | Milestone 1 scene modules |
+| `character_studio/` | Character modules: body providers, face, eyes, hair, clothing, armour, mechanical arm, materials, studio, camera, render profiles |
+| `build_scene.py` | Milestone 1 Blender entry point |
+| `build_character.py` | Milestone 2A Blender entry point |
+| `assets/characters/kael/` | Permanent character definition |
+| `tools/build_notebook.py` | Regenerates `AutoStudio.ipynb` |
+| `tools/build_character_notebook.py` | Regenerates `CharacterStudio.ipynb` |
+| `tools/validate_character_notebook.py` | Structural and cross-file validation |
 | `environment_test.py` | Host environment sanity check |
-| `PROJECT_STATUS.md` | Environment, milestones and test results |
+| `PROJECT_STATUS.md` | Environment, milestones, validation results and limitations |
 
-`AutoStudio.ipynb` is generated: edit the modules in `autostudio/` or the template in
-`tools/build_notebook.py`, then run `python3 tools/build_notebook.py` to rebuild it.
+Both notebooks embed their modules, so the notebook and the repository cannot drift. Edit
+the modules, then run the matching `tools/build_*_notebook.py`.
