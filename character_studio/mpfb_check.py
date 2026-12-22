@@ -48,6 +48,8 @@ def main() -> int:
 
     ok = report["importable"] and report["system_assets"]
     report["ok"] = ok
+    if report.get("error"):
+        print(f"MPFB_ERROR: {report['error']}", file=sys.stderr)
     print("MPFB_STATUS:" + json.dumps(report))
     return 0 if ok else 1
 

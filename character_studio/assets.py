@@ -13,10 +13,13 @@ fails the direct media URL is tried next.
 from __future__ import annotations
 
 import hashlib
+import os
+import re
 import shutil
 import subprocess
 import urllib.error
 import urllib.request
+import zipfile
 from pathlib import Path
 
 USER_AGENT = (
@@ -86,7 +89,9 @@ SYSTEM_ASSETS = {
     ),
 }
 
+EXTENSION_ID = "mpfb"
 EXTENSION_MODULE = "bl_ext.user_default.mpfb"
+USER_REPO = "user_default"
 DRIVE_CACHE = Path("/content/drive/MyDrive/AutoToonStudio/assets")
 
 
@@ -251,33 +256,212 @@ def ensure_asset(asset: dict, destination: Path, allow_upload: bool = True, log=
     return result
 
 
+_VERSION_CACHE: dict[str, str] = {}
+
+
+def config_roots() -> list[Path]:
+    """Every directory that can hold a Blender user configuration, in priority order."""
+    roots: list[Path] = []
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    if xdg:
+        roots.append(Path(xdg) / "blender")
+    roots.append(Path.home() / ".config" / "blender")
+    roots.append(Path.home() / ".var" / "app" / "org.blender.Blender" / "config" / "blender")
+
+    unique: list[Path] = []
+    for root in roots:
+        if root not in unique:
+            unique.append(root)
+    return unique
+
+
+def data_roots() -> list[Path]:
+    """Blender also looks for scripts under the XDG data directories."""
+    roots: list[Path] = []
+    xdg = os.environ.get("XDG_DATA_HOME")
+    if xdg:
+        roots.append(Path(xdg) / "blender")
+    roots.append(Path.home() / ".local" / "share" / "blender")
+    return roots
+
+
+def system_roots() -> list[Path]:
+    return [Path("/usr/local/share/blender"), Path("/usr/share/blender")]
+
+
+def blender_version(blender: Path, log=print) -> str:
+    """Read `major.minor` from `blender --version`, which decides the config folder."""
+    key = str(blender)
+    if key in _VERSION_CACHE:
+        return _VERSION_CACHE[key]
+
+    version = ""
+    try:
+        result = subprocess.run([str(blender), "--version"], capture_output=True,
+                                text=True, timeout=180)
+        text = f"{result.stdout or ''}{result.stderr or ''}"
+        first = text.strip().splitlines()[0] if text.strip() else "no output"
+        log(f"  blender --version: {first}")
+        match = re.search(r"Blender\s+(\d+)\.(\d+)", text)
+        if match:
+            version = f"{match.group(1)}.{match.group(2)}"
+    except (OSError, subprocess.SubprocessError) as error:
+        log(f"  could not read the Blender version: {error}")
+
+    _VERSION_CACHE[key] = version
+    return version
+
+
+def user_extensions_dir(blender: Path, log=print) -> Path:
+    """The user repository folder for this Blender, created if it does not exist."""
+    version = blender_version(blender, log=log)
+    if not version:
+        raise AssetError(
+            f"could not determine the Blender version from {blender}, so the extension folder "
+            "cannot be chosen"
+        )
+    folder = config_roots()[0] / version / "extensions" / USER_REPO
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def extension_search_patterns(extension_id: str) -> list[str]:
+    """Layouts used by Blender 4.x user repositories, legacy add-ons and system installs."""
+    return [
+        f"*/extensions/*/{extension_id}/blender_manifest.toml",
+        f"*/extensions/*/{extension_id}/__init__.py",
+        f"*/extensions/{extension_id}/blender_manifest.toml",
+        f"*/scripts/addons/{extension_id}/__init__.py",
+        f"*/scripts/addons/{extension_id}/blender_manifest.toml",
+        f"*/scripts/addons_core/{extension_id}/__init__.py",
+        f"extensions/*/{extension_id}/blender_manifest.toml",
+    ]
+
+
+def installed_extension_dir(extension_id: str = EXTENSION_ID) -> Path | None:
+    """Find an installed extension anywhere Blender 4.x keeps user or system add-ons."""
+    patterns = extension_search_patterns(extension_id)
+    for root in (*config_roots(), *data_roots(), *system_roots()):
+        if not root.is_dir():
+            continue
+        for pattern in patterns:
+            for match in root.glob(pattern):
+                return match.parent
+    return None
+
+
+def extract_extension_archive(archive: Path, target: Path, log=print) -> dict:
+    """Extract the zip so `blender_manifest.toml` sits at the root of the target folder."""
+    with zipfile.ZipFile(archive) as bundle:
+        members = [info for info in bundle.infolist() if not info.is_dir()]
+        names = {info.filename for info in members}
+
+        prefix = ""
+        if "blender_manifest.toml" not in names:
+            nested = sorted({
+                name.split("/")[0] for name in names
+                if f"{name.split('/')[0]}/blender_manifest.toml" in names
+            })
+            if len(nested) != 1:
+                raise AssetError(
+                    "the archive does not contain blender_manifest.toml at its root or inside a "
+                    f"single folder; found {sorted(names)[:8]}"
+                )
+            prefix = f"{nested[0]}/"
+            log(f"  archive wraps the extension in '{nested[0]}/', stripping that prefix")
+
+        target.mkdir(parents=True, exist_ok=True)
+        written = 0
+        for info in members:
+            name = info.filename
+            if prefix:
+                if not name.startswith(prefix):
+                    continue
+                name = name[len(prefix):]
+            if not name or name.endswith("/"):
+                continue
+            destination = target / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with bundle.open(info) as source, open(destination, "wb") as sink:
+                shutil.copyfileobj(source, sink)
+            written += 1
+
+    manifest = target / "blender_manifest.toml"
+    entry = target / "__init__.py"
+    if not manifest.is_file():
+        raise AssetError(f"extraction finished but {manifest} is missing")
+    if not entry.is_file():
+        raise AssetError(f"extraction finished but {entry} is missing")
+    log(f"  extracted {written} files, manifest and __init__.py are at the extension root")
+    return {"files": written, "path": target}
+
+
 def install_extension(blender: Path, archive: Path, log=print) -> dict:
-    """Install the extension zip into Blender's user repository."""
+    """Install the extension zip, verifying the result on disk and falling back to extraction.
+
+    Headless Blender is not reliable here: the user configuration folder may not exist yet,
+    and `--command extension install-file` can exit successfully without installing
+    anything. Both cases are handled by verifying the result and extracting the archive
+    ourselves, which is why the caller gets the folder that actually contains the extension.
+    """
     if not blender.is_file():
         raise AssetError(f"no Blender binary at {blender}")
-    command = [str(blender), "-b", "--command", "extension", "install-file",
-               "-r", "user", str(archive)]
-    result = subprocess.run(command, capture_output=True, text=True, timeout=600)
-    if result.returncode != 0:
-        raise AssetError(
-            "Blender refused the extension install:\n"
-            f"  command: {' '.join(command)}\n"
-            f"  {(result.stderr or result.stdout).strip()[-800:]}"
+
+    target = user_extensions_dir(blender, log=log) / EXTENSION_ID
+    log(f"  user repository: {target.parent}")
+    log(f"  extension target: {target} (exists: {target.is_dir()})")
+
+    attempts: list[str] = []
+    for repo in (USER_REPO, "user"):
+        command = [str(blender), "-b", "--command", "extension", "install-file",
+                   "-r", repo, str(archive)]
+        log(f"  $ {' '.join(command)}")
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, timeout=900)
+        except (OSError, subprocess.SubprocessError) as error:
+            attempts.append(f"-r {repo}: could not run ({error})")
+            log(f"  command could not run: {error}")
+            continue
+
+        log(f"  exit code: {result.returncode}")
+        for line in (result.stdout or "").splitlines():
+            log(f"    stdout | {line}")
+        for line in (result.stderr or "").splitlines():
+            log(f"    stderr | {line}")
+
+        found = installed_extension_dir()
+        if result.returncode == 0 and found is not None:
+            log(f"  installed by Blender into {found}")
+            return {
+                "method": f"blender install-file -r {repo}",
+                "path": found,
+                "returncode": result.returncode,
+                "stdout": (result.stdout or "").strip(),
+                "stderr": (result.stderr or "").strip(),
+                "attempts": attempts,
+            }
+        attempts.append(
+            f"-r {repo}: exit {result.returncode}, extension not found on disk afterwards"
         )
-    log("  extension installed into the user repository")
-    return {"returncode": result.returncode, "output": result.stdout.strip()[-400:]}
+        log("  the command did not produce an installed extension")
 
-
-def extension_roots() -> list[Path]:
-    return [path for path in (Path.home() / ".config" / "blender",) if path.is_dir()]
-
-
-def installed_extension_dir() -> Path | None:
-    """Locate the installed MPFB extension on disk, whatever Blender version created it."""
-    for config in extension_roots():
-        for manifest in config.glob("*/extensions/*/mpfb/blender_manifest.toml"):
-            return manifest.parent
-    return None
+    log("  extracting the verified archive directly instead")
+    extract_extension_archive(archive, target, log=log)
+    found = installed_extension_dir()
+    if found is None:
+        raise AssetError(
+            f"the archive was extracted to {target} but no extension was found in "
+            f"{[str(root) for root in config_roots()]}"
+        )
+    log(f"  installed by direct extraction into {found}")
+    return {
+        "method": "direct extraction",
+        "path": found,
+        "returncode": None,
+        "stdout": "",
+        "stderr": "",
+        "attempts": attempts,
+    }
 
 
 def licence_report() -> dict:

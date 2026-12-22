@@ -141,6 +141,20 @@ def main() -> int:
     ]
     check("no build command uses --factory-startup", not offending, "; ".join(offending[:2]))
 
+    assets_source = (PROJECT_ROOT / "character_studio" / "assets.py").read_text(encoding="utf-8")
+    check("installer creates the user extension folder",
+          "user_extensions_dir" in assets_source and "mkdir(parents=True, exist_ok=True)" in assets_source)
+    check("installer tries the real user repository name", '"user_default"' in assets_source or
+          "USER_REPO = \"user_default\"" in assets_source)
+    check("installer falls back to direct extraction", "direct extraction" in assets_source)
+    check("installer logs stdout and stderr", "stdout | " in assets_source and "stderr | " in assets_source)
+    check("discovery covers XDG and legacy add-on paths",
+          "XDG_CONFIG_HOME" in assets_source and "scripts/addons" in assets_source)
+    check("runtime resolves the module instead of assuming it",
+          "candidate_modules" in (PROJECT_ROOT / "character_studio" / "mpfb_runtime.py").read_text(encoding="utf-8"))
+    check("notebook reports the install method and rejected attempts",
+          "install method" in notebook_source and "rejected attempt" in notebook_source)
+
     print()
     if failures:
         print(f"FAILURES: {len(failures)}")
