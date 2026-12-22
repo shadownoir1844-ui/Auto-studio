@@ -2,6 +2,8 @@
 
 [![Open Character Studio in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/shadownoir1844-ui/Auto-studio/blob/main/CharacterStudio.ipynb)
 
+[![Open Inspector in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/shadownoir1844-ui/Auto-studio/blob/main/ModelInspector.ipynb)
+
 # AutoToon Studio — NULL//ARC
 
 A free, cloud-based Blender animation production system that runs on Google Colab, and
@@ -13,8 +15,9 @@ the production home of **NULL//ARC**, an original mature science-fantasy series.
 | --- | --- | --- |
 | `AutoStudio.ipynb` | first badge | **Milestone 1.** Environment check, pinned Blender install, a robot scene and a first 640×360 render. |
 | `CharacterStudio.ipynb` | second badge | **Milestone 2A.** Builds the protagonist **Kael Varyn** (`kael_varyn_001`) and renders cinematic character previews. |
+| `ModelInspector.ipynb` | third badge | **Asset inspection.** Opens a downloaded `.blend` from Drive, inventories it, answers four production questions and renders three diagnostic views. |
 
-Both notebooks are Run-All safe on a free Colab runtime, need no API keys and use no paid
+All three notebooks are Run-All safe on a free Colab runtime, need no API keys and use no paid
 services. Milestone 1 is preserved exactly as it shipped: `AutoStudio.ipynb` and the
 `autostudio/` modules are unchanged by Milestone 2A.
 
@@ -74,8 +77,30 @@ Manual downloads, if the automatic path ever fails:
 | `tools/build_notebook.py` | Regenerates `AutoStudio.ipynb` |
 | `tools/build_character_notebook.py` | Regenerates `CharacterStudio.ipynb` |
 | `tools/validate_character_notebook.py` | Structural and cross-file validation |
+| `ModelInspector.ipynb` | Asset inspection notebook (generated) |
+| `tools/inspect_model.py` | Blender-side inspector: inventory, rig, shape keys, textures, diagnostic renders |
+| `tools/build_inspector_notebook.py` | Regenerates `ModelInspector.ipynb` |
+| `tools/validate_inspector_notebook.py` | Inspector notebook validation |
 | `environment_test.py` | Host environment sanity check |
 | `PROJECT_STATUS.md` | Environment, milestones, validation results and limitations |
 
-Both notebooks embed their modules, so the notebook and the repository cannot drift. Edit
+All notebooks embed their modules, so the notebook and the repository cannot drift. Edit
 the modules, then run the matching `tools/build_*_notebook.py`.
+
+## Inspecting a downloaded model
+
+`ModelInspector.ipynb` opens a `.blend` you keep in Google Drive and reports what is
+actually inside it before any animation work starts:
+
+| Question | Reported as |
+| --- | --- |
+| Is the head and hair separable? | YES/NO with the matching object names |
+| Is clothing a separate object? | YES/NO with the matching object names |
+| Is there an existing animation rig? | YES/NO with bone and skinning evidence |
+| Are facial shape keys present? | YES/NO with the key names |
+
+It also lists every object, parent-child link, material and texture, and renders a front
+view, a portrait and a three-quarter view in a neutral studio.
+
+The model is never uploaded and never committed: `.gitignore` blocks `*.blend`, `*.blend1`
+and `*.blend2`.
