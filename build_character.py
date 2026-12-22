@@ -2,9 +2,12 @@
 
 Usage (inside Blender):
 
-    blender -b --factory-startup --python build_character.py -- \
+    blender -b --python build_character.py -- \
         --out-dir /content/AutoStudio/output/kael --view three_quarter \
-        --quality draft --provider auto --pack-archive /content/AutoStudio/assets/cc0.zip
+        --quality draft --provider mpfb --pack-archive /content/AutoStudio/assets/cc0.zip
+
+Do not pass --factory-startup: it ignores user preferences, which is where the installed
+MPFB extension lives.
 """
 
 from __future__ import annotations
@@ -39,6 +42,7 @@ from character_studio import (  # noqa: E402
     render_profiles,
     studio,
 )
+from character_studio.base_body import CharacterBuildError  # noqa: E402
 
 ALL_VIEWS = ("front", "three_quarter", "side", "back")
 
@@ -49,7 +53,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--out-dir", default=str(PROJECT_ROOT / "output" / "kael"))
     parser.add_argument("--view", default="three_quarter", choices=ALL_VIEWS)
     parser.add_argument("--quality", default="draft", choices=render_profiles.profile_names())
-    parser.add_argument("--provider", default="auto", choices=("auto", "mpfb", "procedural"))
+    parser.add_argument("--provider", default="mpfb", choices=("mpfb", "procedural"))
+    parser.add_argument("--allow-fallback", action="store_true")
     parser.add_argument("--device", default="CPU", choices=("CPU", "GPU"))
     parser.add_argument("--pack-archive", default="")
     parser.add_argument("--turnaround", action="store_true")
@@ -62,7 +67,8 @@ def _polygon_count(objects) -> int:
     return sum(len(obj.data.polygons) for obj in objects if obj.type == "MESH")
 
 
-def build_character(profile: dict, collection, provider: str, pack_archive: str | None, log=print):
+def build_character(profile: dict, collection, provider: str, pack_archive: str | None,
+                    allow_fallback: bool = False, log=print):
     character = profile["character"]
     demographics = character["demographics"]
     metrics = measure.derive_metrics(demographics["height_m"], demographics["head_units"])
@@ -70,7 +76,8 @@ def build_character(profile: dict, collection, provider: str, pack_archive: str 
         f"shoulders {metrics['shoulder_width']} m")
 
     material_set = materials.build_materials(profile)
-    body = base_body.build_body(provider, metrics, collection, pack_archive=pack_archive, log=log)
+    body = base_body.build_body(provider, metrics, collection, pack_archive=pack_archive,
+                                allow_fallback=allow_fallback, log=log)
     body_object = body["object"]
 
     layers = {
@@ -85,9 +92,19 @@ def build_character(profile: dict, collection, provider: str, pack_archive: str 
     parts = [obj for objects in layers.values() for obj in objects]
     log(f"  layers: " + ", ".join(f"{name}={len(objects)}" for name, objects in layers.items()))
 
+    mpfb_report = {}
+    if body["provider"] == "mpfb":
+        from character_studio import mpfb_runtime
+
+        mpfb_report = mpfb_runtime.status()
+
     return {
         "metrics": metrics,
         "body": body,
+        "mpfb_installed": bool(mpfb_report.get("installed_on_disk")),
+        "mpfb_activated": bool(mpfb_report.get("activated")),
+        "mpfb_assets": bool(mpfb_report.get("system_assets")),
+        "mpfb_version": mpfb_report.get("version"),
         "body_object": body_object,
         "layers": layers,
         "parts": parts,
@@ -108,9 +125,16 @@ def main() -> int:
     clear_scene()
     collection = get_collection("Kael")
 
-    built = build_character(
-        profile, collection, args.provider, args.pack_archive or None
-    )
+    try:
+        built = build_character(
+            profile, collection, args.provider, args.pack_archive or None,
+            allow_fallback=args.allow_fallback,
+        )
+    except CharacterBuildError as error:
+        for line in str(error).splitlines():
+            print(f"KAEL: ERROR: {line}")
+        print("KAEL: character generation stopped, no substitute character was rendered")
+        return 2
     metrics = built["metrics"]
     body = built["body"]
 
@@ -166,8 +190,20 @@ def main() -> int:
         })
         print(f"KAEL: {view} -> {target.name} in {elapsed} s")
 
+    status = {
+        "blender_installed": bool(bpy.app.version_string),
+        "mpfb_installed": built.get("mpfb_installed", False),
+        "mpfb_activated": built.get("mpfb_activated", False),
+        "mpfb_assets": built.get("mpfb_assets", False),
+        "real_mpfb_human": built["body"]["provider"] == "mpfb",
+        "procedural_fallback": built["body"]["provider"] != "mpfb",
+        "gpu_active": any(render["gpu"]["gpu_active"] for render in renders),
+    }
+    print("KAEL: STATUS:" + json.dumps(status))
+
     info = {
         "character_id": character["character_id"],
+        "status": status,
         "display_name": character["display_name"],
         "provider": body["provider"],
         "warnings": body.get("warnings", []),

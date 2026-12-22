@@ -1,9 +1,9 @@
 """Human base mesh providers.
 
-The preferred provider is MPFB2, which builds a real anatomical human with an
-optional standard rig from CC0 base mesh data. A bmesh loft provider is kept as a
-fallback: it is a single continuous body surface, not an assembly of primitives,
-but it is explicitly lower fidelity and is always reported as such.
+The production path is MPFB2, which builds a real anatomical human from CC0 base mesh
+data and adds a standard rig. A procedural loft body exists only as an explicit opt-in
+substitute: it is never used silently, because a substitute character that ignores the
+art direction is worse than a clear failure.
 """
 
 from __future__ import annotations
@@ -18,74 +18,100 @@ from mathutils import Vector
 
 from autostudio.common import get_collection, move_to_collection, shade_smooth, world_bounds
 
-from . import assets
 
 PROVIDER_MPFB = "mpfb"
 PROVIDER_PROCEDURAL = "procedural"
 SEGMENTS = 16
 
 
-def build_body(provider: str, metrics: dict, collection, pack_archive=None, log=print) -> dict:
-    """Build the body with the requested provider, falling back when allowed."""
-    warnings: list[str] = []
-    if provider in ("auto", PROVIDER_MPFB):
-        try:
-            body = _mpfb_body(metrics, collection, pack_archive, log)
-            body["warnings"] = warnings
-            return body
-        except Exception as exc:  # noqa: BLE001 - reported, then fallback
-            if provider == PROVIDER_MPFB:
-                raise
-            warnings.append(f"MPFB unavailable: {exc}")
-            log(f"  MPFB unavailable ({exc})")
-            log("  falling back to the procedural body - quality is lower, see PROJECT_STATUS.md")
-    body = _procedural_body(metrics, collection, log)
-    body["warnings"] = warnings
+class CharacterBuildError(RuntimeError):
+    """Raised when the real human cannot be generated and the fallback is disabled."""
+
+
+def build_body(provider: str = PROVIDER_MPFB, metrics: dict | None = None, collection=None,
+               pack_archive=None, allow_fallback: bool = False, log=print) -> dict:
+    """Build the body. The procedural substitute is only used when explicitly allowed."""
+    if provider not in (PROVIDER_MPFB, PROVIDER_PROCEDURAL):
+        raise ValueError(f"unknown provider {provider!r}; use {PROVIDER_MPFB!r} or {PROVIDER_PROCEDURAL!r}")
+
+    if provider == PROVIDER_PROCEDURAL:
+        log("  using the procedural body because it was requested explicitly")
+        body = _procedural_body(metrics, collection, log)
+        body["warnings"] = ["procedural body requested explicitly, not the production path"]
+        return body
+
+    try:
+        body = _mpfb_body(metrics, collection, pack_archive, log)
+    except Exception as exc:  # noqa: BLE001 - either re-raised or explicitly downgraded
+        if not allow_fallback:
+            raise CharacterBuildError(
+                "MPFB could not generate the human, so character generation stopped.\n"
+                f"  reason: {exc}\n"
+                "  The procedural substitute is disabled by default because it does not meet the "
+                "art direction. Re-run with --allow-fallback only to debug the pipeline."
+            ) from exc
+        log(f"  WARNING: MPFB failed ({exc})")
+        log("  --allow-fallback was passed, so the procedural substitute is used")
+        body = _procedural_body(metrics, collection, log)
+        body["warnings"] = [f"MPFB failed and the fallback was explicitly allowed: {exc}"]
+        return body
+
+    body["warnings"] = []
     return body
 
 
 # --------------------------------------------------------------------------- MPFB
 
 
-def _mpfb_services():
-    module = assets.EXTENSION_MODULE
-    try:
-        import addon_utils
-
-        addon_utils.enable(module, default_set=True, persistent=True)
-    except Exception:  # noqa: BLE001 - the import below reports the real problem
-        pass
-    return importlib.import_module(f"{module}.services")
+def _diagnose(report: dict) -> str:
+    if not report.get("installed_on_disk"):
+        return (
+            "MPFB is not installed in Blender's user extension repository. "
+            "Run the installation step again, or upload the MPFB zip when prompted."
+        )
+    if not report.get("activated"):
+        return (
+            f"MPFB is on disk at {report.get('installed_path')} but Blender could not activate it. "
+            f"Enable it with: bpy.ops.preferences.addon_enable(module='{report.get('module')}')"
+        )
+    return (
+        f"MPFB is installed at {report.get('installed_path')} but does not import: "
+        f"{report.get('error')}"
+    )
 
 
 def _mpfb_body(metrics: dict, collection, pack_archive, log) -> dict:
-    services = _mpfb_services()
-    asset_service = services.AssetService
-    human_service = services.HumanService
-    target_service = services.TargetService
-    location_service = services.LocationService
+    from . import mpfb_runtime
 
+    report = mpfb_runtime.status(log=log)
+    if not report["importable"]:
+        raise CharacterBuildError(_diagnose(report))
+    log(f"  MPFB {report['version']} importable from {report['package']}")
+
+    services = mpfb_runtime.services()
+    asset_service = services.AssetService
     if not asset_service.system_assets_pack_is_installed():
         if pack_archive is None or not Path(pack_archive).is_file():
-            raise RuntimeError("CC0 system assets are not installed and no pack archive was supplied")
-        log("  installing the CC0 system assets into MPFB (one time)")
-        success, error, _fixed, _details = asset_service.install_asset_pack_zip(
-            str(pack_archive), location_service.get_user_data(), "BLOCK"
-        )
-        if not success:
-            raise RuntimeError(f"system asset install failed: {error}")
-        asset_service.update_all_asset_lists()
+            raise CharacterBuildError(
+                "the MakeHuman system assets are not installed and no pack archive was supplied"
+            )
+        log("  installing the CC0 system assets (one time)")
+        installed = mpfb_runtime.install_system_assets(Path(pack_archive), log=log)
+        if not installed["installed"]:
+            raise CharacterBuildError(
+                f"the asset pack was extracted but MPFB still reports no system assets: {installed}"
+            )
 
-    macro = target_service.get_default_macro_info_dict()
+    macro = services.TargetService.get_default_macro_info_dict()
     macro["gender"] = 1.0
     macro["age"] = 0.35
     for race in ("african", "asian", "caucasian"):
         macro["race"][race] = 1.0 / 3.0
 
     log("  generating the MPFB base mesh")
-    human = human_service.create_human(scale=0.1, macro_detail_dict=macro)
+    human = services.HumanService.create_human(scale=0.1, macro_detail_dict=macro)
     if human is None:
-        raise RuntimeError("MPFB returned no mesh")
+        raise CharacterBuildError("MPFB create_human returned no mesh")
 
     human.name = "Kael_Body"
     move_to_collection(human, collection)
@@ -93,7 +119,7 @@ def _mpfb_body(metrics: dict, collection, pack_archive, log) -> dict:
     low, high = world_bounds([human])
     current = high.z - low.z
     if current <= 0.01:
-        raise RuntimeError("MPFB mesh has no height")
+        raise CharacterBuildError(f"MPFB mesh has no usable height ({current})")
     factor = metrics["height"] / current
     human.scale = (factor, factor, factor)
     bpy.context.view_layer.update()
@@ -107,6 +133,7 @@ def _mpfb_body(metrics: dict, collection, pack_archive, log) -> dict:
         "provider": PROVIDER_MPFB,
         "metrics": metrics,
         "vertex_groups": len(human.vertex_groups),
+        "mpfb_version": report["version"],
     }
 
 
@@ -116,11 +143,15 @@ def _add_standard_rig(human, log):
     bpy.context.view_layer.objects.active = human
     try:
         bpy.ops.mpfb.add_standard_rig()
-    except Exception as exc:  # noqa: BLE001 - rigging is optional for a preview
-        log(f"  warning: MPFB standard rig failed ({exc})")
-        return None
+    except Exception as exc:  # noqa: BLE001 - an unrigged protagonist is not deliverable
+        raise CharacterBuildError(
+            f"MPFB built the mesh but the standard rig failed: {exc}. "
+            "An unrigged character cannot be animated, so the build stopped."
+        ) from exc
     armature = next((obj for obj in bpy.context.scene.objects if obj.type == "ARMATURE"), None)
-    log(f"  rigged with {len(armature.data.bones) if armature else 0} bones")
+    if armature is None:
+        raise CharacterBuildError("MPFB reported a successful rig but no armature exists")
+    log(f"  rigged with {len(armature.data.bones)} bones")
     return armature
 
 

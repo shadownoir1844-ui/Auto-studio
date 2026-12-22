@@ -42,11 +42,23 @@ A person is not assembled from spheres. The pipeline prefers a real anatomical b
 2. Custom geometry is layered on top: face detail, eyes, hair, clothing, armour, the
    mechanical forearm, inscriptions and insignia. Garments are shrinkwrapped and thickened
    so they sit on the body.
-3. If MPFB cannot run, a **procedural lofted body** is used instead and the notebook says
-   so loudly. It is a continuous surface with a 20-bone rig, not a primitive humanoid, but
-   it is visibly lower fidelity and is not the intended production path.
+3. If MPFB cannot run, **character generation stops**. A procedural lofted body exists, but
+   it is opt-in (`--allow-fallback` plus `ALLOW_FALLBACK = True`) because a substitute that
+   ignores the art direction hides the real failure.
+
+Downloads are multi-source with a browser user agent, every archive is SHA-256 checked, a
+manual upload is offered if every source fails, and Drive caching is optional. After the
+build the notebook prints a seven-line status report: Blender, MPFB installed, MPFB
+activated, MakeHuman assets, real human generated, fallback used, GPU active.
 
 Every external asset is pinned by SHA-256 and licence-checked; see `PROJECT_STATUS.md`.
+
+Manual downloads, if the automatic path ever fails:
+
+| Asset | Link |
+| --- | --- |
+| MPFB 2.0.18 | <https://extensions.blender.org/add-ons/mpfb/> |
+| CC0 system assets | <https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html> |
 
 ## Repository layout
 

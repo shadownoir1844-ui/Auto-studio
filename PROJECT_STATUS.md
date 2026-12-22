@@ -1,13 +1,14 @@
 # AutoToon Studio — Project Status
 
-**Phase:** Milestone 2A — permanent protagonist and character preview system
+**Phase:** Milestone 2A.1 — Colab 403 fix, reliable MPFB installation, no silent fallback
 **Date:** 2026-12-21
 
 | Milestone | Status |
 | --- | --- |
 | 0 — Environment and repository test | Done, merged in PR #1 |
 | 1 — Colab notebook, robot scene, first 640×360 render | **Verified in Colab** on a T4 GPU runtime: Blender installed, scene rendered at 640×360 |
-| 2A — Kael Varyn character system and preview notebook | Implemented and validated with stubs; **the MPFB path and the visual quality are not yet verified in Colab** |
+| 2A — Kael Varyn character system and preview notebook | Implemented; the Colab run exposed a 403 on the MPFB download |
+| 2A.1 — Reliable MPFB install, verified activation, no silent fallback | Implemented and validated here; **the real MPFB generator and the character's appearance are still unverified in Colab** |
 
 No animation, no video export and no Google Drive integration yet. Everything here is
 free software: no API keys, no accounts, no paid services.
@@ -177,6 +178,103 @@ higher, and the subdivision modifier adds detail at render time.
 - **0.7 GB downloaded per Colab session** (Blender 377 MB, CC0 assets 281 MB, MPFB 46 MB).
   A Drive or `/content` cache is a later optimisation.
 
+## Milestone 2A.1 — Colab 403 failure and the reliable install path
+
+The first real Colab run (T4) failed inside `assets.download()` with `HTTP Error 403:
+Forbidden` while fetching MPFB, and then rendered the procedural substitute, which looked
+exactly as bad as a substitute should: blob hair, floating eyes, wrong anatomy.
+
+### Root cause
+
+`extensions.blender.org` rejects the default `Python-urllib/*` user agent. Reproduced
+precisely:
+
+| Request | Result |
+| --- | --- |
+| `curl` default user agent | `302` to the media CDN |
+| `curl` with `-A "Python-urllib/3.11"` | **`403 Forbidden`** |
+| `urllib.request` default | **`403 Forbidden`** |
+| `urllib.request` with a browser user agent | `200`, 45,956,992 bytes |
+
+So the archive was never bad and the URL was never wrong. The request was refused.
+
+### What changed
+
+| Change | Detail |
+| --- | --- |
+| Browser user agent | Every request sends a real user agent and a Referer |
+| Multi-source download | MPFB: official download endpoint, then official media CDN. CC0 pack: `files.` then `files2.makehumancommunity.org` |
+| Per-source verification | Each source must match the pinned SHA-256 and byte size before it is accepted |
+| Manual upload | If every source fails, the notebook calls `google.colab.files.upload()` and verifies the upload the same way |
+| Drive caching | Optional; verified archives are copied to `/content/drive/MyDrive/AutoToonStudio/assets` and restored next session |
+| Extension install | `blender --command extension install-file -r user`, then the installed folder is confirmed on disk |
+| Real activation | `bpy.ops.preferences.addon_enable(module="bl_ext.user_default.mpfb")` inside Blender, then an actual import |
+| Asset install | MPFB's own sequence: `check_asset_pack_zip` → `fix_and_extract_asset_pack_zip` → `update_all_asset_lists` |
+| Status report | Seven YES/NO lines after the build, printed every run |
+| No silent fallback | `--provider` defaults to `mpfb`; the substitute needs `--allow-fallback` and `ALLOW_FALLBACK = True` |
+| Rig is mandatory | A failed standard rig now stops the build instead of shipping an unriggable character |
+| No `--factory-startup` | It ignores user preferences, which is where the extension lives. Removed from every build command |
+
+### API corrected against the shipped 2.0.18 source
+
+The previous code called `AssetService.install_asset_pack_zip(...)`, which **does not
+exist** in MPFB 2.0.18. Verified against the archive:
+
+| Claim | Reality in 2.0.18 |
+| --- | --- |
+| `HumanService.create_human(mask_helpers, detailed_helpers, extra_vertex_groups, feet_on_ground, scale=0.1, macro_detail_dict=None)` | Confirmed |
+| `mpfb.add_standard_rig` operator | Confirmed |
+| `AssetService.install_asset_pack_zip(...)` | **Does not exist**; replaced by `check_asset_pack_zip` + `fix_and_extract_asset_pack_zip` + `update_all_asset_lists` |
+| `AssetService.system_assets_pack_is_installed()` | Confirmed, used for the asset status |
+| Extension layout | Flat root: `blender_manifest.toml` (`id = "mpfb"`), `services/`, `ui/`, `entities/`, `data/`; imports as `bl_ext.user_default.mpfb` |
+
+### Manual download, if you ever need it
+
+| Asset | Official page | Direct file |
+| --- | --- | --- |
+| MPFB 2.0.18 | <https://extensions.blender.org/add-ons/mpfb/> | <https://extensions.blender.org/download/sha256:c075b3e9b94b8e5556a5f03f4653602d02ea306de08126e8f55ed6dee28a2dad/add-on-mpfb-v2.0.18.zip> |
+| CC0 system assets | <https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html> | <https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip> |
+
+Upload the zip when the notebook prompts. The SHA-256 is checked either way.
+
+### Validated here
+
+| Check | Result |
+| --- | --- |
+| Root cause reproduced (user agent) | Pass |
+| MPFB downloaded from the official endpoint over the real network, 45,956,992 bytes, hash matched | Pass |
+| MPFB official media CDN serves the same length and hash | Pass |
+| CC0 primary source responds `200` with 280,737,770 bytes (full hash pinned in 2A) | Pass |
+| CC0 `files2` mirror responds `200` with the same length | Pass |
+| Every configured source returns `200` (a guessed mirror that `404`ed was removed) | Pass |
+| Extension install into the user repository (stubbed Blender) | Pass |
+| Activation, import, version and asset detection inside Blender (stub shaped like 2.0.18) | Pass |
+| CC0 pack install through `check`/`fix_and_extract`/`update_all_asset_lists` | Pass |
+| Missing MPFB stops the build with exit code 2 and an actionable message | Pass |
+| Missing assets without a pack stops with a clear message | Pass |
+| Missing rig stops the build | Pass |
+| `--allow-fallback` is required for the substitute | Pass |
+| Notebook end to end: 39 of 42 cells executed in order | Pass |
+| Both notebooks still validate | Pass |
+
+### Not verified here, and why
+
+| Item | Why |
+| --- | --- |
+| Real `HumanService.create_human` output | No Blender in this sandbox; the call shape is confirmed against source but never executed |
+| Real `mpfb.add_standard_rig` behaviour | Same reason |
+| Blender actually installing the extension zip | Stubbed: the fake binary returns success |
+| Manual upload flow | Needs the Colab upload widget |
+| Drive mount and cache | Needs a real Google Drive |
+| CC0 mirror full hash | The mirror delivered about 17 KB/s from this sandbox; the full hash was verified from the primary host in 2A, and both hosts agree on length and boundaries |
+| Real character appearance | Still no render here |
+
+The honest summary: the 403 is fixed and proven against the real network, the install path
+is now verified rather than assumed, and the substitute can no longer appear silently. The
+remaining unknown is whether MPFB's generator and rig behave as the source says inside a
+real Blender.
+
+
 ## Sandbox environment (Milestone 0 record)
 
 | Resource | Value |
@@ -206,8 +304,10 @@ higher, and the subdivision modifier adds detail at render time.
 
 ## Next steps
 
-1. Run `CharacterStudio.ipynb` in Colab and record the result of every row in the
-   "What still needs a real Colab run" table above, starting with whether MPFB ran.
+1. Re-run `CharacterStudio.ipynb` in Colab with the fixed installer and record the result of
+   every row in the 2A.1 "Not verified here" table, starting with the seven-line status
+   report. MPFB installed, activated, assets available and real human generated must all
+   read YES before judging the character.
 2. Judge the character against the art direction and tune proportions, hair and
    hardware from a real render, not from the numbers.
 3. Milestone 3: keyframe the rig, render a short shot and encode it with the FFmpeg

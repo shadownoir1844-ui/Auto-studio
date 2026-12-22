@@ -100,8 +100,12 @@ def main() -> int:
     check("builder declares every embedded file", declared == set(embedded),
           f"only in builder: {sorted(declared - set(embedded))[:3]}, only in notebook: {sorted(set(embedded) - declared)[:3]}")
 
-    script = (PROJECT_ROOT / "build_character.py").read_text(encoding="utf-8")
-    available_flags = set(re.findall(r'add_argument\("(--[a-z-]+)"', script))
+    available_flags = set()
+    for script_path in ("build_character.py", "character_studio/mpfb_check.py"):
+        available_flags |= set(re.findall(
+            r'add_argument\("(--[a-z-]+)"',
+            (PROJECT_ROOT / script_path).read_text(encoding="utf-8"),
+        ))
     notebook_source = "\n".join("".join(cell["source"]) for cell in code_cells)
     blender_flags = {"--command", "--factory-startup", "--python", "--python-exit-code", "--version"}
     used_flags = set(re.findall(r'"(--[a-z][a-z-]+)"', notebook_source)) - blender_flags
@@ -116,6 +120,26 @@ def main() -> int:
         except json.JSONDecodeError as error:
             invalid_json.append(f"{name}: {error}")
     check("embedded character assets are valid JSON", not invalid_json, "; ".join(invalid_json[:3]))
+
+    check("fallback is disabled by default", "ALLOW_FALLBACK = False" in notebook_source)
+    check("build never uses the old auto provider", '"--provider", "auto"' not in notebook_source)
+    check("downloads send a browser user agent", "User-Agent" in
+          (PROJECT_ROOT / "character_studio" / "assets.py").read_text(encoding="utf-8"))
+    sys.path.insert(0, str(PROJECT_ROOT))
+    from character_studio import assets as asset_module
+
+    configured = [value for value in vars(asset_module).values()
+                  if isinstance(value, dict) and "sources" in value]
+    check("every asset has at least two sources",
+          bool(configured) and all(len(asset["sources"]) >= 2 for asset in configured))
+    offending = [
+        f"{cell['id']}: {line.strip()[:60]}"
+        for cell in code_cells
+        for line in "".join(cell["source"]).splitlines()
+        if "--factory-startup" in line and "build_character" in "".join(cell["source"])
+        and ("-b " in line or '"-b"' in line)
+    ]
+    check("no build command uses --factory-startup", not offending, "; ".join(offending[:2]))
 
     print()
     if failures:

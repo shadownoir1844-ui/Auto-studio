@@ -34,6 +34,8 @@ PY_MODULES = [
     "character_studio/studio.py",
     "character_studio/camera.py",
     "character_studio/render_profiles.py",
+    "character_studio/mpfb_runtime.py",
+    "character_studio/mpfb_check.py",
     "build_character.py",
 ]
 
@@ -102,7 +104,7 @@ the CC0 human base mesh assets, builds the character, then renders.
 | 3 | Install system libraries |
 | 4 | Verify FFmpeg |
 | 5 | Install pinned Blender {BLENDER_DIRNAME} (checksum verified) |
-| 6 | Install MPFB and the CC0 human assets (checksums verified) |
+| 6 | Install MPFB and the CC0 human assets, then verify them inside Blender |
 | 7 | Choose GPU or CPU rendering, for real |
 | 8 | Build Kael and render a draft preview |
 | 9 | Show the preview |
@@ -293,41 +295,100 @@ for line in missing:
 """))
 
     cells.append(md("step6-md", """
-## 6. Install MPFB and the CC0 human base mesh assets
+## 6. Get and install MPFB and the CC0 human assets
 
-This is the character strategy in practice:
+Four things happen here, and each one is verified before the next:
 
-* **MPFB 2.0.18** (official Blender extension platform, GPL-3.0-or-later code) generates a
-  real anatomical human from **CC0** base mesh data. CC0 means the generated character is
-  ours to use commercially.
-* Both archives are pinned by SHA-256, so a changed download is refused.
+1. **Download** with a real user agent across two official sources, SHA-256 checked.
+   The first Colab run died on `HTTP Error 403` because extensions.blender.org refuses the
+   default `Python-urllib` user agent. The downloader now sends a browser user agent and
+   falls back to the official media URL.
+2. **Install** the extension into Blender's user repository.
+3. **Activate and verify** MPFB inside Blender background mode.
+4. **Install the CC0 asset pack** through MPFB's own asset service.
 
-If MPFB cannot run, the build falls back to a procedural body and says so loudly in
-Step 8. The fallback is a continuous lofted surface, not a pile of spheres, but it is
-visibly lower fidelity and is not the intended production path.
+If both sources fail, the notebook asks you to upload the zip by hand. If Drive is mounted,
+verified archives are cached so later sessions skip the download entirely.
 """))
     cells.append(code("step6-code", """
+USE_DRIVE_CACHE = False      # set True after mounting Drive to reuse verified archives
+ALLOW_MANUAL_UPLOAD = True   # ask for an upload if every source fails
+
 from character_studio import assets
 
-MPFB_ZIP = DOWNLOADS / "mpfb-2.0.18.zip"
-CC0_ZIP = DOWNLOADS / "makehuman_system_assets_cc0.zip"
+if USE_DRIVE_CACHE:
+    from google.colab import drive
+    drive.mount("/content/drive")
+    print(f"[CharacterStudio] Drive cache available: {assets.drive_cache_available()} at {assets.DRIVE_CACHE}")
 
-print("[CharacterStudio] verifying the CC0 asset licence and pins")
-for key, value in assets.licence_report().items():
-    if key != "notes":
-        print(f"  {key}: {value}")
+MPFB_ZIP = DOWNLOADS / assets.MPFB["filename"]
+CC0_ZIP = DOWNLOADS / assets.SYSTEM_ASSETS["filename"]
 
-if not MPFB_ZIP.is_file() or not assets.verify_local_archive(MPFB_ZIP, assets.MPFB["sha256"]):
-    print("[CharacterStudio] downloading MPFB 2.0.18 (46 MB)")
-    assets.download(assets.MPFB["url"], MPFB_ZIP, assets.MPFB["sha256"], assets.MPFB["size"])
-print("[CharacterStudio] installing the MPFB extension into Blender")
-assets.install_extension(BLENDER, MPFB_ZIP)
+print(f"[CharacterStudio] MPFB {assets.MPFB['version']} - code {assets.MPFB['license_code']}, "
+      f"assets {assets.MPFB['license_assets']}")
+mpfb_source = assets.ensure_asset(assets.MPFB, MPFB_ZIP, allow_upload=ALLOW_MANUAL_UPLOAD)
+print(f"[CharacterStudio] MPFB archive verified from: {mpfb_source['source']}")
 
-if not CC0_ZIP.is_file() or not assets.verify_local_archive(CC0_ZIP, assets.SYSTEM_ASSETS["sha256"]):
-    print("[CharacterStudio] downloading the CC0 system assets (281 MB)")
-    assets.download(assets.SYSTEM_ASSETS["url"], CC0_ZIP,
-                    assets.SYSTEM_ASSETS["sha256"], assets.SYSTEM_ASSETS["size"])
-print("[CharacterStudio] character assets ready")
+print(f"[CharacterStudio] MakeHuman system assets - licence {assets.SYSTEM_ASSETS['license_assets']}")
+cc0_source = assets.ensure_asset(assets.SYSTEM_ASSETS, CC0_ZIP, allow_upload=ALLOW_MANUAL_UPLOAD)
+print(f"[CharacterStudio] asset pack verified from: {cc0_source['source']}")
+"""))
+
+    cells.append(code("step6-install", """
+import json, subprocess
+
+from character_studio import assets as asset_tools
+
+asset_tools.install_extension(BLENDER, MPFB_ZIP)
+installed_dir = asset_tools.installed_extension_dir()
+print(f"[CharacterStudio] extension folder: {installed_dir or 'NOT FOUND'}")
+assert installed_dir is not None, (
+    "MPFB was not installed into Blender's user repository. Download "
+    f"{assets.MPFB['filename']} from {assets.MPFB['manual_page']} and upload it in step 6."
+)
+
+print("[CharacterStudio] activating MPFB and installing the CC0 asset pack inside Blender")
+check = subprocess.run(
+    [str(BLENDER), "-b", "--python", str(PROJECT_ROOT / "character_studio" / "mpfb_check.py"),
+     "--", "--install-assets", str(CC0_ZIP)],
+    capture_output=True, text=True, timeout=3600,
+)
+MPFB_STATUS = {}
+for line in check.stdout.splitlines():
+    if line.startswith("MPFB_STATUS:"):
+        MPFB_STATUS = json.loads(line.split("MPFB_STATUS:", 1)[1])
+    elif line.startswith(("MPFB", "  ")):
+        print(line)
+print(f"[CharacterStudio] mpfb_check exit code: {check.returncode}")
+if not MPFB_STATUS:
+    print(check.stdout[-2000:])
+    print(check.stderr[-2000:])
+"""))
+
+    cells.append(code("step6-status", """
+def yes_no(value):
+    return "YES" if value else "NO"
+
+print("[CharacterStudio] installation status")
+print(f"  Blender installed:           {yes_no(BLENDER.is_file())}")
+print(f"  MPFB installed:              {yes_no(MPFB_STATUS.get('installed_on_disk'))}")
+print(f"  MPFB activated:              {yes_no(MPFB_STATUS.get('activated'))}")
+print(f"  MakeHuman assets available:  {yes_no(MPFB_STATUS.get('system_assets'))}")
+print(f"  MPFB version:                {MPFB_STATUS.get('version') or 'unknown'}")
+print(f"  MPFB path:                   {MPFB_STATUS.get('installed_path') or 'not found'}")
+if MPFB_STATUS.get("error"):
+    print(f"  error: {MPFB_STATUS['error']}")
+
+MPFB_READY = all([
+    MPFB_STATUS.get("installed_on_disk"),
+    MPFB_STATUS.get("activated"),
+    MPFB_STATUS.get("system_assets"),
+])
+if not MPFB_READY:
+    print()
+    print("  Character generation will stop rather than render a substitute.")
+    print(f"  Manual fix: download {assets.MPFB['filename']} from {assets.MPFB['manual_page']}")
+    print("  then re-run this step and upload the file when prompted.")
 """))
 
     cells.append(md("step7-md", """
@@ -359,40 +420,60 @@ print(f"[CharacterStudio] render decision: {DECISION['device']} - {DECISION['rea
     cells.append(md("step8-md", """
 ## 8. Build Kael and render the first preview
 
-Draft quality on purpose: it is the cheapest way to confirm the character reads
-correctly before spending GPU time on the cinematic views.
+The substitute body is **off**. If MPFB cannot generate a real human, this cell stops with
+an error and prints the manual fix, because a low-quality stand-in would hide the failure
+and waste your time. Set `ALLOW_FALLBACK = True` only if you deliberately want to debug the
+pipeline without MPFB.
 """))
     cells.append(code("step8-code", """
 import json, subprocess, time
 
-PREVIEW = OUT_DIR / "previews" / "kael_three_quarter.png"
-command = [
-    str(BLENDER), "-b", "--factory-startup", "--python-exit-code", "1",
+ALLOW_FALLBACK = False   # a substitute character hides real failures
+
+if not MPFB_READY and not ALLOW_FALLBACK:
+    raise RuntimeError("MPFB is not usable, so the build will not run. Fix step 6 first.")
+
+BASE_COMMAND = [
+    str(BLENDER), "-b", "--python-exit-code", "1",
     "--python", str(PROJECT_ROOT / "build_character.py"), "--",
-    "--out-dir", str(OUT_DIR),
-    "--view", "three_quarter",
-    "--quality", "draft",
-    "--provider", "auto",
+    "--provider", "mpfb",
     "--pack-archive", str(CC0_ZIP),
     "--device", DECISION["device"],
 ]
+if ALLOW_FALLBACK:
+    BASE_COMMAND.append("--allow-fallback")
+
 started = time.time()
-process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+process = subprocess.Popen(
+    BASE_COMMAND + ["--out-dir", str(OUT_DIR), "--view", "three_quarter", "--quality", "draft"],
+    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+)
 for line in process.stdout:
     if line.startswith(("KAEL:", "AUTOTOON:")):
         print(line.rstrip())
 process.wait()
 print(f"[CharacterStudio] build finished in {time.time() - started:.1f} s, exit {process.returncode}")
-assert process.returncode == 0, "the character build failed - read the log above"
+
+if process.returncode != 0:
+    print()
+    print("[CharacterStudio] the build stopped on purpose; no substitute character was rendered")
+    print(f"[CharacterStudio] download {assets.MPFB['filename']} from {assets.MPFB['manual_page']}")
+    print("[CharacterStudio] then re-run step 6 and upload it when prompted")
+    raise RuntimeError(f"character build failed with exit code {process.returncode}")
 
 RENDER_INFO = json.loads((OUT_DIR / "render_info.json").read_text())
+STATUS = RENDER_INFO["status"]
+print("[CharacterStudio] generation status")
+print(f"  Blender installed:           {yes_no(STATUS['blender_installed'])}")
+print(f"  MPFB installed:              {yes_no(STATUS['mpfb_installed'])}")
+print(f"  MPFB activated:              {yes_no(STATUS['mpfb_activated'])}")
+print(f"  MakeHuman assets available:  {yes_no(STATUS['mpfb_assets'])}")
+print(f"  Real MPFB human generated:   {yes_no(STATUS['real_mpfb_human'])}")
+print(f"  Procedural fallback used:    {yes_no(STATUS['procedural_fallback'])}")
+print(f"  GPU rendering active:        {yes_no(STATUS['gpu_active'])}")
 print(json.dumps({key: RENDER_INFO[key] for key in
-                  ("provider", "polygons", "part_objects", "vertex_groups", "armature", "device_used")}, indent=2))
-if RENDER_INFO["provider"] != "mpfb":
-    print("[CharacterStudio] WARNING: MPFB did not run, so this is the fallback body.")
-    for warning in RENDER_INFO.get("warnings", []):
-        print("   ", warning)
-    print("    The fallback is a lower fidelity mesh. Fix MPFB before judging the art direction.")
+                  ("provider", "polygons", "part_objects", "vertex_groups", "armature", "device_used")},
+                 indent=2))
 """))
 
     cells.append(md("step9-md", "## 9. Look at the preview"))
@@ -419,12 +500,9 @@ RENDER_EXTRA_VIEWS = False
 
 if RENDER_EXTRA_VIEWS:
     for view in ("front", "three_quarter", "side", "back"):
-        command = [
-            str(BLENDER), "-b", "--factory-startup", "--python-exit-code", "1",
-            "--python", str(PROJECT_ROOT / "build_character.py"), "--",
+        command = BASE_COMMAND + [
             "--out-dir", str(OUT_DIR), "--view", view, "--quality", "standard",
-            "--provider", "auto", "--pack-archive", str(CC0_ZIP),
-            "--device", DECISION["device"], "--no-blend-save",
+            "--no-blend-save",
         ]
         result = subprocess.run(command, capture_output=True, text=True)
         print(f"[CharacterStudio] {view}: exit {result.returncode}")
@@ -449,12 +527,9 @@ not an animation: the animation system is Milestone 3.
 RENDER_TURNAROUND = False
 
 if RENDER_TURNAROUND:
-    command = [
-        str(BLENDER), "-b", "--factory-startup", "--python-exit-code", "1",
-        "--python", str(PROJECT_ROOT / "build_character.py"), "--",
+    command = BASE_COMMAND + [
         "--out-dir", str(OUT_DIR / "turnaround"), "--turnaround", "--quality", "draft",
-        "--provider", "auto", "--pack-archive", str(CC0_ZIP),
-        "--device", DECISION["device"], "--no-blend-save",
+        "--no-blend-save",
     ]
     result = subprocess.run(command, capture_output=True, text=True)
     print(f"[CharacterStudio] turnaround exit {result.returncode}")
