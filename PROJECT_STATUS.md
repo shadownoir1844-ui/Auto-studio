@@ -1,6 +1,6 @@
 # AutoToon Studio — Project Status
 
-**Phase:** Milestone 2A.1 — Colab 403 fix, reliable MPFB installation, no silent fallback
+**Phase:** Milestone 2A.2 — headless extension installation fixed and verified on disk
 **Date:** 2026-12-21
 
 | Milestone | Status |
@@ -8,7 +8,8 @@
 | 0 — Environment and repository test | Done, merged in PR #1 |
 | 1 — Colab notebook, robot scene, first 640×360 render | **Verified in Colab** on a T4 GPU runtime: Blender installed, scene rendered at 640×360 |
 | 2A — Kael Varyn character system and preview notebook | Implemented; the Colab run exposed a 403 on the MPFB download |
-| 2A.1 — Reliable MPFB install, verified activation, no silent fallback | Implemented and validated here; **the real MPFB generator and the character's appearance are still unverified in Colab** |
+| 2A.1 — Reliable MPFB install, verified activation, no silent fallback | Implemented; the Colab run then failed at the install check |
+| 2A.2 — Headless extension installation | Implemented and validated here; **the real MPFB generator and the character's appearance are still unverified in Colab** |
 
 No animation, no video export and no Google Drive integration yet. Everything here is
 free software: no API keys, no accounts, no paid services.
@@ -273,6 +274,71 @@ The honest summary: the 403 is fixed and proven against the real network, the in
 is now verified rather than assumed, and the substitute can no longer appear silently. The
 remaining unknown is whether MPFB's generator and rig behave as the source says inside a
 real Blender.
+
+
+## Milestone 2A.2 — the extension installed nothing, and nobody noticed
+
+After PR #4 the Colab run downloaded MPFB successfully and then failed at the install
+check:
+
+```
+AssertionError: MPFB was not installed into Blender's user repository.
+installed_extension_dir() returned None
+```
+
+The download was fine. The installation was not.
+
+### Root cause
+
+Two independent problems, both silent:
+
+| Problem | Effect |
+| --- | --- |
+| `install-file` was called with `-r user` | The default user repository module is `user_default`. Headless Blender accepted the unknown repo, exited `0`, and wrote nothing |
+| `~/.config/blender/<version>/extensions/user_default` did not exist | A fresh container has no Blender configuration tree, so there was nowhere to install into |
+| Exit code was treated as success | `returncode == 0` was never checked against the filesystem, so an empty install passed |
+
+### What changed
+
+| Change | Detail |
+| --- | --- |
+| Folder is created | `user_extensions_dir()` resolves the version from `blender --version` and creates `.../extensions/user_default` |
+| Correct repository name | `-r user_default` is tried first, then `-r user` for older builds |
+| Result is verified | After every attempt the filesystem is searched; a zero exit code with no extension on disk counts as a failure |
+| Direct extraction fallback | If the CLI does not produce an extension, the verified archive is extracted into the user repository |
+| Manifest at the root | Extraction strips a single wrapping folder so `blender_manifest.toml` and `__init__.py` sit at the root of `.../user_default/mpfb` |
+| Full logging | Command line, exit code and every stdout and stderr line are printed |
+| Discovery widened | `XDG_CONFIG_HOME`, `~/.config`, Flatpak config, `XDG_DATA_HOME`, `~/.local/share`, `scripts/addons`, `scripts/addons_core`, and `/usr/share/blender` |
+| Module resolved | `bl_ext.<repo>.mpfb` is discovered from the registered repositories instead of assumed; if no repository exposes it, the folder is loaded directly and reported as `import_mode: direct` |
+| Repository repair | If no repository covers the folder and Blender offers `extension_repo_add`, one is registered |
+
+### Validated here
+
+| Check | Result |
+| --- | --- |
+| Real archive extracts to 2422 files with the manifest at the extension root | Pass |
+| CLI installs correctly (`-r user_default`) | Pass |
+| CLI exits 0 and installs nothing (the reported symptom) | Pass: falls back to extraction |
+| CLI exits 1 | Pass: falls back to extraction |
+| Archive wrapped in a single folder | Pass: prefix stripped |
+| Archive with no manifest | Pass: rejected with the file listing |
+| Discovery: user repo, other repo, legacy addons, addons_core, data root, Flatpak, `XDG_CONFIG_HOME` | Pass |
+| Empty home reports nothing installed | Pass |
+| `mpfb_check` exit code 1 when MPFB is missing, 0 when usable | Pass |
+| Real notebook step 6 cell executed verbatim, both install paths | Pass |
+| Module resolution: repository, direct load, and not-installed | Pass |
+
+### Not verified here
+
+| Item | Why |
+| --- | --- |
+| Real Blender installing and enabling the extension | No Blender in this sandbox; the CLI is simulated |
+| Real MPFB `__init__.py` importing in `direct` mode | It needs the real `bpy.utils`; the direct path was proven with a package-shaped stand-in |
+| The CC0 asset install inside real Blender | Same reason |
+| Character appearance | Still no render here |
+
+What is now true: the installer can no longer report success while writing nothing, and if
+Blender's own command does not install the extension the notebook installs it itself.
 
 
 ## Sandbox environment (Milestone 0 record)

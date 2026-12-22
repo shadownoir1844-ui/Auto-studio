@@ -303,8 +303,13 @@ Four things happen here, and each one is verified before the next:
    The first Colab run died on `HTTP Error 403` because extensions.blender.org refuses the
    default `Python-urllib` user agent. The downloader now sends a browser user agent and
    falls back to the official media URL.
-2. **Install** the extension into Blender's user repository.
-3. **Activate and verify** MPFB inside Blender background mode.
+2. **Install** the extension into Blender's user repository. The configuration folder is
+   created if it is missing, Blender's own `install-file` command is tried first, and if it
+   does not leave a working extension on disk the verified archive is extracted directly so
+   `blender_manifest.toml` sits at the root of the extension folder. Full stdout and stderr
+   are printed either way.
+3. **Activate and verify** MPFB inside Blender background mode, resolving the real module
+   name rather than assuming one.
 4. **Install the CC0 asset pack** through MPFB's own asset service.
 
 If both sources fail, the notebook asks you to upload the zip by hand. If Drive is mounted,
@@ -339,13 +344,19 @@ import json, subprocess
 
 from character_studio import assets as asset_tools
 
-asset_tools.install_extension(BLENDER, MPFB_ZIP)
+print("[CharacterStudio] installing the verified MPFB archive")
+install = asset_tools.install_extension(BLENDER, MPFB_ZIP)
+print(f"[CharacterStudio] install method:   {install['method']}")
+print(f"[CharacterStudio] extension folder: {install['path']}")
+for attempt in install.get("attempts", []):
+    print(f"[CharacterStudio] rejected attempt: {attempt}")
+
 installed_dir = asset_tools.installed_extension_dir()
-print(f"[CharacterStudio] extension folder: {installed_dir or 'NOT FOUND'}")
 assert installed_dir is not None, (
-    "MPFB was not installed into Blender's user repository. Download "
+    "MPFB is still not on disk after installation. Download "
     f"{assets.MPFB['filename']} from {assets.MPFB['manual_page']} and upload it in step 6."
 )
+print(f"[CharacterStudio] confirmed on disk: {installed_dir}")
 
 print("[CharacterStudio] activating MPFB and installing the CC0 asset pack inside Blender")
 check = subprocess.run(
