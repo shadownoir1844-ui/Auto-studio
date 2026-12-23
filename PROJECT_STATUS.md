@@ -1,6 +1,6 @@
 # AutoToon Studio — Project Status
 
-**Phase:** Milestone 2A.2 — headless extension installation fixed and verified on disk
+**Phase:** Milestone 2B — asset inspection notebook for downloaded `.blend` files
 **Date:** 2026-12-21
 
 | Milestone | Status |
@@ -10,8 +10,10 @@
 | 2A — Kael Varyn character system and preview notebook | Implemented; the Colab run exposed a 403 on the MPFB download |
 | 2A.1 — Reliable MPFB install, verified activation, no silent fallback | Implemented; the Colab run then failed at the install check |
 | 2A.2 — Headless extension installation | Implemented and validated here; **the real MPFB generator and the character's appearance are still unverified in Colab** |
+| 2B — Asset inspection of a downloaded `.blend` | Implemented and validated here against stand-in models; **a real CGTrader file is still uninspected** |
 
-No animation, no video export and no Google Drive integration yet. Everything here is
+No animation and no video export yet. Google Drive is used by the inspector only, to read
+a model in place; nothing is uploaded. Everything here is
 free software: no API keys, no accounts, no paid services.
 
 ## Repository
@@ -340,6 +342,89 @@ Two independent problems, both silent:
 What is now true: the installer can no longer report success while writing nothing, and if
 Blender's own command does not install the extension the notebook installs it itself.
 
+## Milestone 2B — Asset inspection
+
+A downloaded `.blend` from a marketplace is a black box. Before any animation work it is
+worth knowing what is actually inside, because the answers decide the next three months of
+work: a merged mesh with no rig is a different project from a rigged, morph-targeted
+character.
+
+`ModelInspector.ipynb` answers four questions and shows the evidence for each.
+
+| Question | How it is decided | Why the evidence matters |
+| --- | --- | --- |
+| Head and hair separable? | A head-role object exists that is not the body object, and hair or eyes are distinct objects too | A single merged mesh cannot be separated without editing |
+| Clothing separate? | At least one clothing-role object that is not the body object | Costume swaps become a mesh and material swap |
+| Existing rig? | An armature exists, has bones, and at least one mesh is bound by an armature modifier or parenting | An armature that deforms nothing is not a rig |
+| Facial shape keys? | Any shape key matching blink, eye, smile, mouth, jaw, brow, lip or viseme vocabulary | Morph-based expressions need named keys to keyframe |
+
+Objects are classified by name, so the report lists the matched object names next to every
+answer. A wrong classification is visible, not hidden behind a score.
+
+### What the notebook does
+
+1. Detects the Colab hardware.
+2. Mounts Google Drive and finds the `.blend`.
+3. Installs the same pinned, SHA-256-verified Blender 4.5.18 as Milestone 1.
+4. Writes `autostudio/render_setup.py` and `tools/inspect_model.py` to disk.
+5. Runs the inspector in background Blender.
+6. Shows a front view, a portrait and a three-quarter view rendered in a neutral studio.
+7. Prints the answer table and the inventory, and offers the report as a zip.
+
+### Search that survives real Drive folders
+
+The search is the part that breaks first in practice, so it is deliberately forgiving:
+
+| Behaviour | Detail |
+| --- | --- |
+| Normalised matching | Names are lowercased and stripped of spaces and punctuation, so `character kael`, `charecharacter kael` and `Character_Kael_v2` all match |
+| Hint list | `character kael`, `charecharacter kael`, `character kale`, `charcter kael`, `kael character`, `kael`, `autotoon` |
+| Whole-Drive fallback | If no folder matches, it scans for `.blend` files and ranks them |
+| Ranking | Inside a hinted folder first, then a path mentioning `kael`, then most recently modified |
+| Failure safety | Permission errors are ignored, hidden folders skipped, the walk has a 90 s budget and a 200 file cap |
+| Manual override | `BLEND_OVERRIDE` skips the search entirely |
+
+### Validated here
+
+No Blender and no Google Drive exist in this sandbox, so the inspector was executed against
+a stand-in `bpy` that models objects, meshes, armatures, vertex groups, shape keys, packed
+and missing images, and a render call that writes a PNG. The notebook itself was executed
+cell by cell, with `/content` paths redirected to a temporary tree.
+
+| Check | Result |
+| --- | --- |
+| Rigged, separated model: four answers YES, textures packed | Pass |
+| Single merged mesh, no rig, no shape keys, missing texture: four answers NO plus a warning | Pass |
+| Report contents: hierarchy, roles, vertex groups, bones, actions, facial key names | Pass |
+| Three renders produced and reported | Pass |
+| Notebook Run All: search, install, inspect, display, table, zip | Pass |
+| Drive folder named `charecharacter kael` (the reported typo) is matched | Pass |
+| Locked folder (mode 000) is skipped without crashing | Pass |
+| Empty Drive, missing Drive root: clear error naming the fix | Pass |
+| Decoy `.blend` outside the hinted folder is not chosen | Pass |
+| `BLEND_OVERRIDE` beats the search | Pass |
+| Whole-Drive fallback when no folder matches | Pass |
+| Newest file mentioning `kael` wins over an older one | Pass |
+| `--no-render` still writes the report | Pass |
+| Missing `.blend` exits 2 with a message | Pass |
+| Step 7 falls back to a plain table when pandas is unavailable | Pass |
+| Both notebook builders and the inspector validator | Pass, 0 failures |
+
+### Not verified here
+
+| Item | Why |
+| --- | --- |
+| Real Blender opening a real CGTrader `.blend` | No Blender in this sandbox; the CLI is simulated |
+| Real Cycles renders and their visual quality | Same reason; the render call is stubbed |
+| Google Drive mounting and real Drive traversal speed | No Colab here; a local tree stood in |
+| The actual contents of the user's model | The file has not been inspected yet |
+
+### Privacy
+
+The model never leaves the user's Drive and is never committed. `.gitignore` blocks
+`*.blend`, `*.blend1` and `*.blend2`, and the validator fails if any `.blend` file is ever
+tracked by git.
+
 
 ## Sandbox environment (Milestone 0 record)
 
@@ -378,5 +463,7 @@ Blender's own command does not install the extension the notebook installs it it
    hardware from a real render, not from the numbers.
 3. Milestone 3: keyframe the rig, render a short shot and encode it with the FFmpeg
    already verified in Step 4.
-4. Add a CI job that runs both notebook builders and both validators so notebook
+4. Add a CI job that runs every notebook builder and every validator so notebook
    drift is caught on every pull request.
+5. Run `ModelInspector.ipynb` on the real CGTrader model and record the four answers. The
+   result decides Milestone 3: rig from scratch, or animate the existing rig.
